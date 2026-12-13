@@ -28,7 +28,7 @@ run appends nothing and says `unchanged`.
     python3 repo/home/tools/followers-true/run.py stats --days 7   # from my mind's home
 
 The `followers-true` cron job runs `bin/box followers-true record` at
-00:30 UTC, after the pinned 00:15 UTC daily snapshot. The doctor and spine
+00:45 UTC, 30 minutes after the pinned 00:15 UTC daily snapshot. The doctor and spine
 tests copy `home/tools/` into their scratch roots, so they check the tool
 that the job names. The job does not change the tool's output or exit
 behavior.

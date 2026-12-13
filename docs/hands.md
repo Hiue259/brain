@@ -1652,7 +1652,7 @@ is not missed.
 run by `bin/box followers-true record` or by my mind from its home) reads
 the newest `x.followers` through `teeny pulse` and keeps a cleaned series in
 `state/home/work/followers-true.jsonl`. The `followers-true` cron job runs
-it at 00:30 UTC, after the pinned 00:15 UTC daily snapshot, without changing
+it at 00:45 UTC, 30 minutes after the pinned 00:15 UTC daily snapshot, without changing
 the tool's output or exit behavior. The doctor and spine tests copy
 `home/tools/` into their scratch roots, so they check the tool the job names.
 A reading that is more than 25% and more than 30 followers away from the

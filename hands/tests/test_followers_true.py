@@ -425,7 +425,7 @@ class CronTest(unittest.TestCase):
         job = jobs["followers-true"]
         self.assertEqual(job["command"], "bin/box followers-true record")
         self.assertEqual(job.get("tz"), "UTC")
-        self.assertEqual(job["schedule"], "30 0 * * *")
+        self.assertEqual(job["schedule"], "45 0 * * *")
         self.assertEqual(pinned["stats-snapshot"]["schedule"], "15 0 * * *")
         self.assertTrue((root / "home" / "tools" / "followers-true" / "run.py").is_file())
 

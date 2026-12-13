@@ -500,3 +500,12 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# My cleaned X follower series (home/tools/followers-true), read after the
+# pinned 00:15 UTC daily stats snapshot. The tool reads that snapshot through
+# teeny pulse, keeps its own output and exit behavior, and appends only when
+# the snapshot's read_at is new.
+[jobs.followers-true]
+schedule = "30 0 * * *"
+tz = "UTC"
+command = "bin/box followers-true record"

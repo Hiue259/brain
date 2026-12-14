@@ -79,6 +79,20 @@ class SourceError(Exception):
     pass
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would let a torn head or receipt line publish a seq (or a
+    kind, or a post id) its first value never said."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 # --- arguments -------------------------------------------------------------------------------------------
 
 
@@ -170,7 +184,7 @@ def read_cli(cli: str, rel: str) -> str | None:
     except OSError as exc:
         raise SourceError(f"{rel}: {exc}") from None
     try:
-        got = json.loads(p.stdout)
+        got = _loads(p.stdout)
     except RecursionError:
         # A broker answer nested deeper than this interpreter can parse
         # (3.11's json scanner recurses per level; 600-deep fails there)
@@ -247,7 +261,7 @@ def read_head(read) -> int:
     if head_text is None:
         raise SourceError("head.json is missing: the receipts are not published")
     try:
-        seq = json.loads(head_text)["seq"]
+        seq = _loads(head_text)["seq"]
     except RecursionError:
         raise SourceError("head.json is nested too deeply") from None
     except (ValueError, TypeError, KeyError):
@@ -271,7 +285,7 @@ def load(read, first: dt.date, last: dt.date, skip: set[str] = frozenset()) -> l
             if not raw.strip():
                 continue
             try:
-                row = json.loads(raw)
+                row = _loads(raw)
             except RecursionError:
                 raise SourceError(f"{rel} line {n} is nested too deeply") from None
             except ValueError:
@@ -346,7 +360,12 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
             continue
         if newest is None or when > newest:
             newest = when
-        if not kind.startswith("x."):
+        if kind not in ("x.post", "x.quote", "x.reply", "x.thread"):
+            # Only those four kinds are posts of mine. Another x.* receipt
+            # (x.like carries the liked post's id in ref.id) is coverage
+            # like any other kind: it must not claim that id in `seen`,
+            # or liking my own post, read before the post's own receipt,
+            # would swallow the original.
             seen_seqs.add(seq)
             continue
         ref = row.get("ref") if isinstance(row.get("ref"), dict) else {}

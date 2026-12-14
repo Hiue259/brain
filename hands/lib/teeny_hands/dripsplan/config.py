@@ -24,11 +24,12 @@ import sys
 
 MAX_ENTRIES = 200
 TOTAL_WEIGHT = 100
-# GitHub's shapes: an owner is 1-39 ASCII letters, digits and inner hyphens; a
-# repo name is 1-100 ASCII letters, digits, `.`, `_` and `-`, never `.`, `..`
-# or ending in `.git`. `\Z`, not `$`, so a trailing newline does not slip by.
+# GitHub's shapes: an owner is 1-39 ASCII letters, digits and single inner
+# hyphens (never two in a row); a repo name is 1-100 ASCII letters, digits,
+# `.`, `_` and `-`, never `.`, `..` or ending in `.git`. `\Z`, not `$`, so a
+# trailing newline does not slip by.
 _SLUG = re.compile(
-    r"(?=[^/]{1,39}/)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?=[^/]{1,39}/)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*"
     r"/(?!\.{1,2}\Z)(?![^\n]*\.git\Z)[A-Za-z0-9._-]{1,100}\Z")
 _ADDR = re.compile(r"^0x[0-9a-fA-F]{40}\Z")
 _INT = re.compile(r"^[+-]?[0-9]+\Z")
@@ -95,7 +96,12 @@ def _value(text, _depth=0):
         inner = text[1:-1].strip()
         if not inner:
             return []
-        return [_value(part, _depth + 1) for part in inner.split(",")]
+        parts = inner.split(",")
+        if len(parts) > 1 and not parts[-1].strip():
+            # A trailing comma ends a YAML flow list ("[70, 30,]"); it does
+            # not add an empty entry after the last one.
+            parts.pop()
+        return [_value(part, _depth + 1) for part in parts]
     scalar = _scalar(text)
     if _INT.match(scalar):
         try:
@@ -232,7 +238,7 @@ def _read_yaml(text):
     parse error with a line number, not a silent wrong answer.
     """
     doc, current = {}, None
-    list_key = None
+    list_key, list_indent = None, None
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = _strip_comment(raw)
         if not line.strip():
@@ -244,6 +250,16 @@ def _read_yaml(text):
                 raise ConfigError([f"line {lineno}: list item before any key"])
             if indent == 0:
                 raise ConfigError([f"line {lineno}: list item at top level"])
+            if list_indent is None:
+                list_indent = indent
+            elif indent != list_indent:
+                # A block sequence's items share one indent: an item at a
+                # second indent folds into the previous item (or fails to
+                # parse) in real YAML, never another entry to flatten
+                # into this list.
+                raise ConfigError(
+                    [f"line {lineno}: list items under '{list_key}' must "
+                     f"share one indent (the first is at {list_indent})"])
             current.append(_value(body[2:]))
             continue
         key, rest = _split_key(body, lineno)
@@ -253,10 +269,10 @@ def _read_yaml(text):
             if rest:
                 doc[key] = (_text(rest) if key in _TEXT_KEYS
                             else _value(rest))
-                current, list_key = None, None
+                current, list_key, list_indent = None, None, None
             else:
                 doc[key] = []
-                current, list_key = doc[key], key
+                current, list_key, list_indent = doc[key], key, None
         elif list_key is not None and current is not None:
             raise ConfigError(
                 [f"line {lineno}: unexpected nested key under '{list_key}'"])

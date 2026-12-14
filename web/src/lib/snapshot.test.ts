@@ -107,8 +107,8 @@ describe("checkSnapshot", () => {
         receipts: {
           ...HOME.receipts,
           latest: [
-            { seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z", url: "https://x.com/tinyterminal_/status/1" },
             { seq: 2, kind: "x.post", at: "2026-11-28T00:00:00Z" },
+            { seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z", url: "https://x.com/tinyterminal_/status/1" },
           ],
         },
       }),
@@ -120,6 +120,34 @@ describe("checkSnapshot", () => {
         stats: { ...HOME.stats, stats: [{ source: "x", metric: "followers", value: 120 }] },
       }),
     ).toBeTruthy()
+  })
+  it("refuses a latest list that is not newest first, and stats dated in the future", () => {
+    // assemble sorts the latest newest first and the counter prints
+    // latest[0] as the newest receipt; parseStats refuses a future
+    // stats date and the page prints it as "as of".
+    const live = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 17,
+        latest: [
+          { seq: 17, kind: "x.post", at: "2026-11-28T00:00:00Z" },
+          { seq: 16, kind: "x.reply", at: "2026-11-28T00:00:00Z" },
+        ],
+        tally: [{ kind: "x.post", count: 3 }],
+        window: { from: "2026-11-28T00:00:00Z", count: 3, complete: false },
+      },
+    }
+    expect(checkSnapshot(live)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, latest: [...live.receipts.latest].reverse() },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({ ...live, stats: { ...HOME.stats, date: "2999-01-01" } }),
+    ).toBeUndefined()
   })
   it("refuses a live snapshot whose head is below its newest latest seq", () => {
         expect(
@@ -211,6 +239,92 @@ describe("checkSnapshot", () => {
                   }),
                 ).toBeTruthy()
     })
+  it("refuses an unavailable snapshot that still carries receipts", () => {
+    // loadReceipts answers an unreadable chain with no head, no latest
+    // and no tally. The X section lists latest X acts without asking
+    // the source, so entries on an unavailable snapshot would print
+    // as my latest acts while the counter says the receipts could
+    // not be read.
+    const unavailable = {
+      ...HOME,
+      receipts: { source: "unavailable", url: HOME.receipts.url, latest: [], tally: [] },
+    }
+    expect(checkSnapshot(unavailable)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...unavailable,
+        receipts: {
+          ...unavailable.receipts,
+          latest: [{ seq: 9, kind: "x.post", at: "2026-11-28T00:00:00Z", url: "https://x.com/i/status/123" }],
+        },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...unavailable,
+        receipts: { ...unavailable.receipts, tally: [{ kind: "x.post", count: 1 }] },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...unavailable,
+        receipts: {
+          ...unavailable.receipts,
+          window: { from: "2026-11-28T00:00:00Z", count: 1, complete: false },
+        },
+      }),
+    ).toBeUndefined()
+  })
+  it("refuses a complete window whose latest does not run down from the head", () => {
+    // A complete window read every seq from 1 to the head, and the
+    // latest is cut from those receipts newest first, so it starts
+    // at the head and steps down by one. Anything else prints an
+    // older receipt as the latest thing I did.
+    const complete = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 3,
+        latest: [
+          { seq: 3, kind: "x.post", at: "2026-11-28T00:00:00Z" },
+          { seq: 2, kind: "x.reply", at: "2026-11-28T00:00:00Z" },
+        ],
+        tally: [{ kind: "x.post", count: 3 }],
+        window: { from: "2026-11-28T00:00:00Z", count: 3, complete: true },
+      },
+    }
+    expect(checkSnapshot(complete)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...complete,
+        receipts: {
+          ...complete.receipts,
+          latest: [{ seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z" }],
+        },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...complete,
+        receipts: {
+          ...complete.receipts,
+          latest: [
+            { seq: 3, kind: "x.post", at: "2026-11-28T00:00:00Z" },
+            { seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z" },
+          ],
+        },
+      }),
+    ).toBeUndefined()
+    // Completeness with no latest at all is the same contradiction:
+    // the gap check over an empty list is vacuously true, so an empty
+    // latest needs its own refusal while the window claims receipts.
+    expect(
+      checkSnapshot({
+        ...complete,
+        receipts: { ...complete.receipts, latest: [] },
+      }),
+    ).toBeUndefined()
+  })
   it("refuses a live snapshot whose window counts more receipts than the head", () => {
     expect(
       checkSnapshot({
@@ -280,6 +394,47 @@ describe("checkSnapshot", () => {
         stats: { ...live.stats, stats: [...live.stats.stats, { source: "github", metric: "followers", value: 3 }] },
       }),
     ).toBeTruthy()
+  })
+  it("refuses a latest list holding more of a kind than the tally counted", () => {
+    const live = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 2,
+        latest: [
+          { seq: 2, kind: "x.reply", at: "2026-11-28T11:00:00Z" },
+          { seq: 1, kind: "x.post", at: "2026-11-28T10:00:00Z" },
+        ],
+        tally: [
+          { kind: "x.post", count: 1 },
+          { kind: "x.reply", count: 1 },
+        ],
+        window: { from: "2026-11-28T10:00:00Z", count: 2, complete: true },
+      },
+    }
+    expect(checkSnapshot(live)).toBeTruthy()
+    // Both listed receipts are replies, but the tally counted two posts.
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: {
+          ...live.receipts,
+          latest: live.receipts.latest.map((entry) => ({ ...entry, kind: "x.reply" })),
+          tally: [{ kind: "x.post", count: 2 }],
+        },
+      }),
+    ).toBeUndefined()
+    // One reply listed over a tally row of one post and one reply is fine;
+    // two replies over that row is not.
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: {
+          ...live.receipts,
+          latest: live.receipts.latest.map((entry) => ({ ...entry, kind: "x.reply" })),
+        },
+      }),
+    ).toBeUndefined()
   })
   it("refuses a live snapshot with a tally but no window", () => {
     expect(

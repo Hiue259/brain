@@ -54,7 +54,8 @@ def _glyph(ch: str) -> str | None:
 def _sig(price: float, digits: int = 6) -> float:
     """Round to `digits` significant places, so 0.0012 stays 0.0012."""
     if not price or not math.isfinite(price):
-        return price
+        # I never quote -0.0: a signed zero is still zero.
+        return 0.0 if price == 0 else price
     return round(price, max(0, digits - 1 - math.floor(math.log10(abs(price)))))
 
 
@@ -145,6 +146,9 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
         # A zero first open has no percent change to quote; 0.0 would read as flat.
         raise hand.Refused("chart: bad candle range")
     change_pct = round((last_close - first_open) / first_open * 100.0, 2)
+    if change_pct == 0:
+        # A tiny dip rounds to -0.0; I quote that as 0.0.
+        change_pct = 0.0
     if not math.isfinite(change_pct):
         # A subnormal first open against an ordinary close overflows the
         # percent change; quoting Infinity would not even be JSON.
@@ -186,6 +190,8 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     body_w = max(1, int(slot * 0.6))
 
     def y_of(price: float) -> int:
+        if high == low:
+            return HEIGHT // 2
         return MARGIN_T + int((high - price) / span * plot_h)
 
     for index, (_ts, o, h, l, c) in enumerate(parsed):

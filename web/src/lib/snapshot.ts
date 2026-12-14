@@ -114,14 +114,25 @@ function isStatEntry(value: unknown): boolean {
   * add up to the window's count, and a complete window covers the whole chain.
   * A live snapshot with no window must carry no tally or latest entries, unless head is 0. */
 function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
-    const latest = receipts.latest as Array<{ seq: number }>
+    const latest = receipts.latest as Array<{ seq: number; kind: string }>
     const tally = receipts.tally as Array<{ kind: string; count: number }>
     // assemble reads one receipt per seq and tallies one row per kind, so a
     // repeated seq or kind is a snapshot it never produced: the page would
     // list the same receipt twice and split one kind over two tally rows.
     if (new Set(latest.map((entry) => entry.seq)).size !== latest.length) return false
+    // assemble sorts the latest newest first, and the counter prints
+    // latest[0] as the newest receipt: an ascending list is a snapshot it
+    // never produced, and would call an older receipt the latest.
+    if (latest.some((entry, i) => i > 0 && entry.seq > latest[i - 1].seq)) return false
     if (new Set(tally.map((row) => row.kind)).size !== tally.length) return false
-    if (receipts.source !== 'live') return true
+    // An unavailable chain carries nothing: loadReceipts answers it with no
+    // head, no latest and no tally, and the X section lists latest X acts
+    // without asking the source, so entries riding on an unavailable
+    // snapshot would print as my latest acts while the counter says the
+    // receipts could not be read.
+    if (receipts.source !== 'live') {
+      return receipts.head === undefined && latest.length === 0 && tally.length === 0 && receipts.window === undefined
+    }
     const head = receipts.head as number
     if (head > 0 && latest.some((entry) => entry.seq > head)) return false
     const window = receipts.window as { count: number; complete: boolean } | undefined
@@ -136,8 +147,22 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     // than the window holds: the page would show two newest receipts
     // over a tally of one.
     if (latest.length > window.count) return false
+    // The tally counts those same receipts by kind, so the latest cannot
+    // list more of a kind than its tally row holds (or a kind with no row
+    // at all): the page would show two replies over a tally of two posts.
+    const tallied = new Map(tally.map((row) => [row.kind, row.count]))
+    const listed = new Map<string, number>()
+    for (const entry of latest) listed.set(entry.kind, (listed.get(entry.kind) ?? 0) + 1)
+    if ([...listed].some(([kind, count]) => count > (tallied.get(kind) ?? 0))) return false
     if (tally.reduce((sum, row) => sum + row.count, 0) !== window.count) return false
     if (window.complete && window.count !== head) return false
+    // A complete window read every seq from 1 to the head, and assemble
+    // cuts the latest from those receipts newest first, so the latest
+    // runs down from the head with no gap: a complete snapshot whose
+    // latest starts below the head, or skips a seq, would print an older
+    // receipt as the latest thing I did under "all of them".
+    if (window.complete && window.count > 0 && latest.length === 0) return false
+    if (window.complete && latest.some((entry, i) => entry.seq !== head - i)) return false
     return true
 }
 
@@ -178,6 +203,10 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
   if (
     stats.source === 'live' &&
     (!realDate(stats.date) ||
+      // parseStats refuses a future-dated snapshot (the date is the UTC
+      // day the numbers were read), and the page prints it as "as of":
+      // a snapshot carrying one is not one it produced.
+      stats.date > new Date().toISOString().slice(0, 10) ||
       !Array.isArray(stats.stats) ||
       !stats.stats.every(isStatEntry) ||
       // parseStats reads each source's metric once, so a repeated

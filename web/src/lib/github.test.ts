@@ -33,6 +33,19 @@ describe("listTree", () => {
     }
   })
 
+  it("calls a tree that names one path twice unavailable, not two files", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        tree: [
+          { path: "2026/12/2026-12-12.jsonl", type: "blob", mode: "100644" },
+          { path: "2026/12/2026-12-12.jsonl", type: "blob", mode: "100644" },
+        ],
+        truncated: false,
+      }),
+    )
+    expect(await listTree("tiny-terminal/diary", "receipts", 600)).toEqual({ status: "unavailable" })
+  })
+
   it("lists only files, so a directory or submodule named like one is not read as one", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({

@@ -227,6 +227,16 @@ class ChartTest(unittest.TestCase):
             render.render([(int(T0 * 1000), 0.0, 1.0, 0.0, 1.0)], path)
         self.assertFalse(path.exists())
 
+    def test_i_never_quote_negative_zero_as_a_chart_number(self) -> None:
+        # -0.0 == 0.0, so equality alone would let the sign through: I
+        # check the quoted form itself.
+        self.assertEqual(repr(render._sig(-0.0)), "0.0")
+        out = render.render(
+            [(int(T0 * 1000), 100.0, 100.0, 99.999, 99.999)],
+            render.path_for("tiny", 7),
+        )
+        self.assertEqual(repr(out["change_pct"]), "0.0")
+
     def test_path_for_is_unique_per_read_even_within_one_second(self) -> None:
         paths = {render.path_for("tiny", 7) for _ in range(20)}
         self.assertEqual(len(paths), 20)
@@ -317,6 +327,11 @@ class ChartTest(unittest.TestCase):
             "http://example.com/api",
             "https:///no-host",
             "http://[::1",
+            # A query or fragment on the base swallows the glued candle
+            # path, and credentials in it would be sent to the host.
+            "https://api.example/v3?key=1",
+            "https://api.example/v3#frag",
+            "https://user:pass@api.example/v3",
         ):
             with self.subTest(base=bad):
                 self.configure(CHART_API_BASE=bad)
@@ -424,6 +439,32 @@ class ChartTest(unittest.TestCase):
                 with self.assertRaises(hand.Refused):
                     render.render(bad, path)  # type: ignore[arg-type]
                 self.assertFalse(path.exists())
+
+    def test_a_flat_window_is_centred_in_the_png(self) -> None:
+        import struct
+        import zlib
+
+        path = render.path_for("tiny", 7)
+        flat = [(int(T0 * 1000) + index, 1.0, 1.0, 1.0, 1.0) for index in range(4)]
+        render.render(flat, path)
+        raw = path.read_bytes()
+        idat = b""
+        offset = 8
+        while offset < len(raw):
+            length = struct.unpack(">I", raw[offset : offset + 4])[0]
+            kind = raw[offset + 4 : offset + 8]
+            if kind == b"IDAT":
+                idat += raw[offset + 8 : offset + 8 + length]
+            offset += 12 + length
+        pixels = zlib.decompress(idat)
+        stride = 1 + render.WIDTH * 3
+        up = bytes(render.UP)
+        rows = {
+            y
+            for y in range(render.HEIGHT)
+            if up in pixels[y * stride + 1 : (y + 1) * stride]
+        }
+        self.assertEqual(rows, {render.HEIGHT // 2})
 
 
 if __name__ == "__main__":

@@ -66,6 +66,7 @@ export async function listTree(
       return { status: 'unavailable' }
     }
     const paths: string[] = []
+    const seen = new Set<string>()
     for (const entry of body.tree) {
       if (
         !entry ||
@@ -81,6 +82,13 @@ export async function listTree(
       // is a blob too (mode 120000), so the mode is what tells a regular
       // file (100644, or 100755 when executable) from a link to one.
       const { type, mode } = entry as { type: string; mode: string }
+      // A tree names each path once. The same path twice is a malformed
+      // answer, not two files: read as two, a repeated day file would
+      // take two slots in the newest-days window and push a real day
+      // out of the tally.
+      const path = (entry as { path: string }).path
+      if (seen.has(path)) return { status: 'unavailable' }
+      seen.add(path)
       if (type === 'blob' && (mode === '100644' || mode === '100755')) {
         paths.push((entry as { path: string }).path)
       }

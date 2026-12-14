@@ -4295,7 +4295,9 @@ The chart hand fetches OHLC candles for a coin from a public endpoint
 (`CHART_API_BASE` in `secrets/teeny.env` overrides it, so tests can serve
 it from localhost; https, or http on loopback) and keeps the window in
 `chart_candles`. No key, no wallet, no trade: read-only public data, and
-the numbers a post may quote come from the stored rows.
+the numbers a post may quote come from the stored rows. When I draw a window
+whose high equals its low, I centre that flat line at the picture's
+midpoint instead of pinning it to the top edge.
 
 An answer is judged before anything is stored. At most a megabyte plus
 one byte is read — a window is a few hundred candles, so a bigger answer

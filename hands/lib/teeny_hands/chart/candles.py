@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS chart_candles (
 """
 
 
-def _validate_url(url: str, *, label: str, allow_local_http: bool = True) -> urllib.parse.SplitResult:
+def _validate_url(url: str, *, label: str, allow_local_http: bool = True,
+                  base: bool = False) -> urllib.parse.SplitResult:
     try:
         parts = urllib.parse.urlsplit(url)
         _ = parts.port
@@ -56,6 +57,13 @@ def _validate_url(url: str, *, label: str, allow_local_http: bool = True) -> url
     host = (parts.hostname or "").lower()
     is_local_http = allow_local_http and parts.scheme == "http" and host in _LOCAL
     if not host or (parts.scheme != "https" and not is_local_http):
+        raise hand.HandError(f"chart: {label} must be https")
+    # Credentials in a URL are sent to its host and read back out of any
+    # error that quotes it; a base is also glued to the candle path, so a
+    # query or fragment on it would swallow that path (`.../api?k=1/coins`)
+    # and fetch somewhere else entirely. A redirect target may carry a
+    # query (that is its own address), never credentials.
+    if parts.username or parts.password or (base and (parts.query or parts.fragment)):
         raise hand.HandError(f"chart: {label} must be https")
     return parts
 
@@ -72,7 +80,7 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 def _api_base() -> str:
     value = (hand.setting("CHART_API_BASE") or "https://api.coingecko.com/api/v3").strip()
-    _validate_url(value, label="CHART_API_BASE", allow_local_http=True)
+    _validate_url(value, label="CHART_API_BASE", allow_local_http=True, base=True)
     return value.rstrip("/")
 
 

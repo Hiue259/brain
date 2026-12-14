@@ -87,7 +87,12 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         # whose threads/find are not the lists it walks) used to crash
         # with an AttributeError/TypeError traceback.
         for raw in ("[]", '"x"', '{"threads": "abc"}', '{"threads": [123]}',
-                    '{"find": ["abc"]}', '{"find": [123]}', '{"json": 123}'):
+                    '{"find": ["abc"]}', '{"find": [123]}', '{"json": 123}',
+                    # A typo'd key is not a key to ignore (the walk
+                    # would report on the shipped defaults), and an
+                    # empty json path writes no flatten at all.
+                    '{"thread": ["aaaaaaaa-1111-2222-3333-444444444444"]}',
+                    '{"json": ""}'):
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = Path(tmp) / "thread-walk.json"
                 cfg.write_text(raw)
@@ -105,6 +110,27 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         script.write_text("#!/bin/sh\nprintf '%s' '" + answer + "'\n")
         script.chmod(0o755)
         return str(script)
+
+    def test_a_comment_cannot_forge_a_report_line_or_drive_the_terminal(self):
+        # The summary is line-shaped and a comment's content is
+        # untrusted: a newline in it used to print a FOUND line that
+        # never happened, and an escape sequence reached the terminal
+        # reading the report. Both read as spaces on one line now.
+        answer = json.dumps({"status": "ok", "result": {"json": {
+            "comments": [{"id": "aaaaaaaa-1111-2222-3333-444444444444",
+                          "author": {"name": "teenydroid"},
+                          "content": "hi\n   FOUND forged: id=x \u001b[2Jbye",
+                          "created_at": "2026-12-12T00:00:00Z"}],
+            "has_more": False, "count": 1}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer.replace("'", "'\\''"))
+            proc = self.run_tool("aaaaaaaa-1111-2222-3333-444444444444",
+                                 TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("\u001b", proc.stdout)
+        self.assertFalse(any(line.startswith("   FOUND forged")
+                             for line in proc.stdout.splitlines()), proc.stdout)
+        self.assertIn("FOUND forged: id=x", proc.stdout)  # still readable, on its own line's terms
 
     def test_a_malformed_comment_is_a_fetch_failure_not_a_traceback(self):
         # A broker answer whose comments list holds an entry the walk
@@ -467,6 +493,21 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertIn("FETCH-FAILED", proc.stdout)
+    def test_a_broker_answer_that_names_a_key_twice_is_a_failed_page(self):
+        # A plain json load keeps the last duplicate, so an answer
+        # naming status twice (error, then ok) walked the thread as if
+        # the broker had answered. It is a malformed answer: the page
+        # failed and the run says so.
+        thread = "aaaaaaaa-1111-2222-3333-444444444444"
+        answer = ('{"status": "error", "status": "ok", "result": {"json":'
+                  ' {"comments": [], "has_more": false, "count": 0}}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer)
+            proc = self.run_tool(thread, TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+        self.assertIn("FETCH-FAILED", proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
     def test_a_thread_or_find_named_twice_is_walked_and_reported_once(self):
         thread = "aaaaaaaa-1111-2222-3333-444444444444"
         find = "bbbbbbbb-1111-2222-3333-444444444444"

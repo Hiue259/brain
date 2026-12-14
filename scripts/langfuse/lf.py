@@ -79,7 +79,7 @@ def show(sql: str, args) -> None:
 
 
 def since(args, col: str = "c.start_time") -> str:
-    return f"AND {col} >= now() - INTERVAL {round(args.hours * 3600)} SECOND" if args.hours else ""
+    return f"AND {col} >= now() - INTERVAL {max(1, round(args.hours * 3600))} SECOND" if args.hours else ""
 
 
 def runs_cte(agent: str | None = None, width: int = 10) -> str:
@@ -150,7 +150,13 @@ WHERE c.name = 'surplus.charge' {since(args)}""", "TSV")
         m, *v = line.split("\t")
         if len(v) != 4:
             continue
-        rows.setdefault(m, []).append(tuple(float(x) for x in v))
+        try:
+            row = tuple(float(x) for x in v)
+        except ValueError:
+            continue  # a torn row (a \N null, say) is no charge to fit
+        if not all(math.isfinite(x) and x >= 0 for x in row):
+            continue  # one nan/inf or negative charge would skew the fit
+        rows.setdefault(m, []).append(row)
     print("model\tcalls\tusd_per_M_uncached\tusd_per_M_cached\tusd_per_M_out\tusd_uncached\tusd_cached\tusd_out\tusd_total")
     for m, rs in sorted(rows.items(), key=lambda kv: -sum(r[3] for r in kv[1])):
         a = [[sum(r[i] * r[j] for r in rs) for j in range(3)] for i in range(3)]

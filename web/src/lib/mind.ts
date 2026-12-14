@@ -115,6 +115,11 @@ export async function loadMind(): Promise<MindFeed> {
       isTimestamp(body.generatedAt) &&
       Array.isArray(body.reflections) &&
       body.reflections.every(isValidReflection) &&
+      // One reflection per id, and none dated after the feed that
+      // carries it: a repeated id is the same turn shown twice, and a
+      // future turn is one the bot has not had yet.
+      new Set(body.reflections.map((r) => (r as Reflection).id)).size === body.reflections.length &&
+      body.reflections.every((r) => Date.parse((r as Reflection).at) <= Date.parse(body.generatedAt as string)) &&
       isValidStatus(body.status) &&
       (body.totals === undefined || isValidTotals(body.totals)),
   })

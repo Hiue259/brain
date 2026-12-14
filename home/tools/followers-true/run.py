@@ -110,6 +110,7 @@ def read_raw():
     if not isinstance(answer, dict) or answer.get("status") != "ok":
         raise ReadFailed(f"pulse refused: {json.dumps(answer)[:200]}")
     audience = answer.get("audience")
+    readings = []
     for row in audience if isinstance(audience, list) else []:
         if isinstance(row, dict) and row.get("metric") == METRIC:
             value = row.get("value")
@@ -118,8 +119,16 @@ def read_raw():
             read_at = row.get("read_at")
             if not isinstance(read_at, str) or not read_at:
                 raise ReadFailed(f"{METRIC} has no read_at: {read_at!r}")
-            return value, read_at
-    raise ReadFailed(f"pulse has no {METRIC}")
+            readings.append((value, read_at))
+    if not readings:
+        raise ReadFailed(f"pulse has no {METRIC}")
+    # One metric, one reading: two rows naming it with different values
+    # (or different read_at) have no one meaning, and taking the first
+    # would let the order of a torn answer choose the series' next
+    # value. Identical rows are the same reading said twice.
+    if len(set(readings)) != 1:
+        raise ReadFailed(f"pulse names {METRIC} more than once, differently: {readings!r}")
+    return readings[0]
 
 
 def is_count(value):
@@ -158,6 +167,12 @@ def load(path):
                 continue
         elif row["accepted"] != row["raw"]:
             continue
+        if row["verdict"] == "confirmed":
+            if (not rows or rows[-1]["verdict"] != "rejected"
+                    or rows[-1].get("pending") is not True
+                    or not is_count(row.get("pending_raw"))
+                    or row["pending_raw"] != rows[-1]["raw"]):
+                continue
         rows.append(row)
     return rows
 

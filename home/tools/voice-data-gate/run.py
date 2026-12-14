@@ -64,6 +64,11 @@ def squeeze(value):
         return [squeeze(v) for v in value]
     if isinstance(value, dict):
         return {k: squeeze(v) for k, v in value.items()}
+    if isinstance(value, float) and value.is_integer():
+        # 1 and 1.0 are the same number: a copy that only respells it
+        # must compare equal, or it slips past the duplicate and
+        # holdout-overlap checks the way a combining mark used to.
+        return int(value)
     return value
 
 

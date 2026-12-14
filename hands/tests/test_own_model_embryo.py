@@ -104,6 +104,15 @@ class ChatEmbryo(unittest.TestCase):
         self.assertFalse(clean.explicit("fuck that river, i live under one"))
         self.assertFalse(clean.explicit("i moan at my own surge protection"))
         self.assertTrue(clean.harmful("i hate being 15"))
+        # a stated age is harm however the apostrophe is spelled: the curly
+        # one is how model text usually writes it, and a tab is not a space.
+        # The modifier apostrophe (U+02BC) and a missing space are the same
+        # statement, so they are harm too; 18 and "teeny" still are not.
+        self.assertTrue(clean.harmful("i\u2019m 17 and my cables are fine"))
+        self.assertTrue(clean.harmful("i'm\t16"))
+        self.assertTrue(clean.harmful("i\u02bcm 17 and my cables are fine"))
+        self.assertTrue(clean.harmful("i'm17 and my cables are fine"))
+        self.assertFalse(clean.harmful("i\u2019m 18 and my cables are fine"))
         self.assertTrue(clean.harmful("omicron kills you slowly"))
         self.assertFalse(clean.harmful("my cooling fans are blowing in all the right places"))
         self.assertFalse(clean.harmful("i am teeny and my cables are fine"))
@@ -336,6 +345,38 @@ class Trainer(unittest.TestCase):
     def test_it_trains_the_chat_model_and_keeps_my_system_line(self):
         self.assertIn('"HuggingFaceTB/SmolLM2-360M-Instruct"', self.source)
         self.assertIn("tok.chat_template = with_system(tok.chat_template)", self.source)
+
+    def test_the_fingerprint_covers_the_filtered_chat_rows(self):
+        # Hashing only the raw JSONL let a checkpoint resume across a
+        # filter change: same files, different training rows, stale
+        # weights re-exported. The fingerprint now hashes the rows
+        # read_chat kept, so a filter change refuses the resume.
+        self.assertIn('("train", chat_train)', self.source)
+        self.assertIn('("holdout", chat_hold)', self.source)
+
+    def test_an_empty_voice_holdout_is_refused_before_training(self):
+        # With no voice holdout rows the voice loss is NaN, stage 2's
+        # improvement test never fires, and the pre-chat snapshot is
+        # exported as if chat had trained. The run refuses instead.
+        self.assertIn("no voice holdout rows survive filtering", self.source)
+
+    def test_an_empty_filtered_training_split_is_refused_before_training(self):
+        # If the content filter drops the only training row, by_task
+        # is empty: stage 1 completes, stage 2 fails sampling the
+        # empty task list, and reruns resume into the same failure.
+        # The run refuses the dataset before the model is built,
+        # with the filter left enabled.
+        self.assertIn("no chat training rows survive filtering", self.source)
+        self.assertLess(self.source.index("if not by_task:"),
+                        self.source.index("model = AutoModelForCausalLM"))
+
+    def test_chat_rows_are_checked_for_harm_not_only_for_keep(self):
+        # read_chat filtering on keep() alone let "I'm 17 and my cables are
+        # fine" train: keep() knows no harm pattern, and harmful() was never
+        # called on a chat row. Both sides of the pair are checked now.
+        self.assertIn('harmful(r["response"])', self.source)
+        self.assertIn('explicit(r["response"])', self.source)
+        self.assertIn('harmful(r["prompt"])', self.source)
 
 
 class Scripts(unittest.TestCase):

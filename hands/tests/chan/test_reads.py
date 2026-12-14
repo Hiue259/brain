@@ -89,6 +89,19 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("error::here fails"),
                          "error::here fails")
 
+    def test_a_mac_address_is_taken_out(self):
+        # Six hex pairs are a hardware address, on either separator; scrub
+        # and the IPv6 pattern both miss it, so it left the hand verbatim.
+        self.assertEqual(reads.plain("my mac is aa:bb:cc:dd:ee:ff ok"),
+                         "my mac is [address] ok")
+        self.assertEqual(reads.plain("mac AA-BB-CC-DD-EE-FF here"),
+                         "mac [address] here")
+        # A clock and a mixed-separator run are not a MAC address.
+        self.assertEqual(reads.plain("meet at 12:34:56 today"),
+                         "meet at 12:34:56 today")
+        self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
+                         "aa:bb-cc:dd-ee:ff")
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
@@ -191,12 +204,14 @@ class CatalogTest(Scratch):
         self.assertFalse(reads.clean("what a retard theory"))
 
     def test_a_boards_standing_general_threads_are_not_premises(self):
+        # A subject that merely says "general" is a premise, not a hangout.
         self.catalog("tv", op(1, sub="/hor/ - Horror General", com="T-Virus edition"),
                      op(2, sub="Nobody General", com="greetings traveller, the consoles flicker"),
                      op(3, sub="Comfy thread #42", com="post what you are watching tonight"),
-                     op(4, sub="the sitcom", com="every laugh track is the same eleven people and they are tired"))
+                     op(4, sub="the sitcom", com="every laugh track is the same eleven people and they are tired"),
+                           op(5, sub="general relativity", com="every clock runs slower the deeper it sits in a gravity well"))
         got = reads.catalog("tv", 10)
-        self.assertEqual([t["no"] for t in got["threads"]], [4])
+        self.assertEqual([t["no"] for t in got["threads"]], [4, 5])
         self.assertEqual(got["dropped"]["general"], 3)
 
     def test_a_thread_listed_twice_in_the_catalog_comes_once(self):

@@ -72,7 +72,17 @@ def load_state(path, at):
         raw = path.read_text(encoding="utf-8")
         if len(raw) > 65536:
             raise ValueError("oversize state")
-        value = json.loads(raw)
+        # A key named twice has no one meaning, and a plain load keeps
+        # only the last value: a state naming next_at twice could keep
+        # a due check silent on the second value alone. The writer
+        # never does that, so such a state is corrupt, and corrupt is due.
+        def unique(pairs):
+            out = dict(pairs)
+            if len(out) != len(pairs):
+                raise ValueError("a key appears twice")
+            return out
+
+        value = json.loads(raw, object_pairs_hook=unique)
         if not isinstance(value, dict):
             raise ValueError("state is not an object")
         digest = value.get("hash")
@@ -164,9 +174,12 @@ def command_read(directory, name, flags, at):
             raise ValueError("next_at time out of range") from None
         state = {"hash": digest, "gap_seconds": int(gap.total_seconds()),
                  "last_at": fmt_time(at), "next_at": fmt_time(next_at)}
-        save_state(directory, name, state)
+        # Log before saving: if the log append fails, nothing is recorded, so
+        # a retry still sees the read as changed instead of doubling the
+        # backoff for an answer that was never delivered.
         append_log(directory, {"at": fmt_time(at), "name": name, "kind": "read",
-                               "changed": changed, "next_at": state["next_at"]})
+                        "changed": changed, "next_at": state["next_at"]})
+        save_state(directory, name, state)
         emit(name=name, changed=changed, result="changed" if changed else "unchanged",
              next_at=state["next_at"], gap_seconds=state["gap_seconds"])
     return 0

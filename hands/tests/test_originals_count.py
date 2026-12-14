@@ -212,6 +212,21 @@ class CountTest(Base):
         self.assertEqual(out["days"][0]["originals"], 1)
         self.assertEqual(out["days"][0]["ids"], ["1"])
 
+    def test_a_like_of_my_own_post_does_not_swallow_the_original(self):
+        # x.like carries the liked post's id, not a post of mine: read
+        # before my post's own receipt, it must not claim that id and
+        # drop the original from the count.
+        self.diary.write("2026-12-04", [
+            receipt(1, "2026-12-03T08:05:00Z", "x.like", id="201"),
+            receipt(2, "2026-12-03T08:00:00Z", "x.post", id="201"),
+            receipt(3, "2026-12-04T08:00:00Z", "github.comment", id=1),
+        ], head=3)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["days"][0]["originals"], 1)
+        self.assertEqual(out["days"][0]["ids"], ["201"])
+        self.assertEqual(out["skipped"], 0)
+
     def test_same_seq_twice_counts_once(self):
         # The chain gives each receipt one seq: a second line repeating a
         # seq, even naming a different post, is that receipt again, not a
@@ -347,6 +362,20 @@ class FailureTest(Base):
         for seq in (True, 1.9, "12", -1):
             with self.subTest(seq=seq), self.assertRaises(oc.SourceError):
                 oc.read_head(lambda rel, seq=seq: json.dumps({"seq": seq}))
+
+    def test_a_key_named_twice_fails(self):
+        # Keeping the last value would let a torn head publish seq 9999
+        # over the 0 it first said, and a torn receipt line count under
+        # whichever seq, kind or id came second.
+        with self.assertRaises(oc.SourceError):
+            oc.read_head(lambda rel: '{"seq": 0, "seq": 9999}')
+        self.diary.write(
+            "2026-12-04",
+            ['{"seq": 1, "seq": 9999, "at": "2026-12-03T08:00:00Z", '
+             '"kind": "x.post", "ref": {"id": "1"}}'],
+            head=9999,
+        )
+        self.assert_source_failed(*self.run_tool("days=1")[:2])
 
     def test_malformed_line_fails(self):
         self.diary.write("2026-12-04", ['{"seq": 1, "at": "2026-12-03T08:00:00Z", "kind": "x.po'], head=1)

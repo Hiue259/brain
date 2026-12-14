@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { apiUrl } from "./api"
-import { grandTotal, loadLedger, loadTotals } from "./ledger"
+import { compactTokens, grandTotal, loadLedger, loadTotals } from "./ledger"
 import { loadMind } from "./mind"
 
 const saved = { api: process.env.MIND_API_URL, feed: process.env.MIND_FEED_URL }
@@ -113,6 +113,9 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       { generatedAt: "2026-12-09T00:00:00Z", entries: [], totals: { lanes: { mascot: { calls: 1, tokens: { input: 0.5, output: 1, reasoning: 0, cached: 0, total: 2 } }, brain: { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } } } } },
       { generatedAt: "2026-12-09T00:00:00Z", entries: [], totals: { lanes: { mascot: { calls: 1, tokens: { input: 10, output: 5, reasoning: 0, cached: 0, total: 999 } }, brain: { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } } } } },
       { generatedAt: "2026-12-09T00:00:00Z", entries: [], totals: { lanes: { mascot: { calls: 1, tokens: { input: 10, output: 5, reasoning: 0, cached: 0, total: 3 } }, brain: { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } } } } },
+      // A lane dated after the payload was generated counts a call
+      // from the payload's own future.
+      { generatedAt: "2026-12-09T00:00:00Z", entries: [], totals: { lanes: { mascot: { calls: 1, tokens: { input: 10, output: 5, reasoning: 0, cached: 0, total: 15 }, first: "2026-12-08T00:00:00Z", last: "2026-12-10T00:00:00Z" }, brain: { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } } } } },
     ]) {
       vi.stubGlobal("fetch", vi.fn(async () => Response.json(payload)))
       const totals = await loadTotals()
@@ -238,6 +241,20 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       expect((await loadTotals()).source).toBe("unavailable")
       expect((await loadLedger()).source).toBe("unavailable")
     }
+
+    // The oldest call counted cannot sit after the newest, and a lane with
+    // no calls counted spent no tokens and has no call to date.
+    const zero = { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 }
+    for (const mascot of [
+      { calls: 2, tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 }, first: "2026-12-10T00:00:00Z", last: "2026-12-09T00:00:00Z" },
+      { calls: 0, tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 } },
+      { calls: 0, tokens: zero, first: "2026-12-09T00:00:00Z" },
+    ]) {
+      const totals = { lanes: { mascot, brain: { calls: 0, tokens: zero } }, sources: {} }
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals, entries: [] })))
+      expect((await loadTotals()).source).toBe("unavailable")
+      expect((await loadLedger()).source).toBe("unavailable")
+    }
   })
 
   it("loadMind treats malformed reflections as unavailable", async () => {
@@ -267,6 +284,9 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       [{ ...goodReflection, tools: [{ name: "t" }] }],
       [{ ...goodReflection, outcome: "maybe" }],
       [{ ...goodReflection, at: "not-a-date" }],
+      // The same turn twice, and a turn dated after the feed itself.
+      [goodReflection, goodReflection],
+      [{ ...goodReflection, at: "2026-12-10T00:00:00Z" }],
     ]) {
       vi.stubGlobal("fetch", vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", status, reflections })))
 
@@ -280,6 +300,21 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     const ok = await loadMind()
     expect(ok.source).toBe("live")
     expect(ok.reflections).toEqual([goodReflection])
+  })
+
+  it("compactTokens promotes a count that would round to a thousand of its unit", () => {
+    expect(compactTokens(9_999)).toBe("9,999")
+    expect(compactTokens(412_000)).toBe("412k")
+    expect(compactTokens(999_499)).toBe("999k")
+    // 999,500 rounds to 1000k and 999,999,999 to 1000.0M: the next
+    // unit up is where those counts belong.
+    expect(compactTokens(999_500)).toBe("1.0M")
+    expect(compactTokens(999_999)).toBe("1.0M")
+    expect(compactTokens(38_900_000)).toBe("38.9M")
+    expect(compactTokens(999_949_999)).toBe("999.9M")
+    expect(compactTokens(999_950_000)).toBe("1.00B")
+    expect(compactTokens(999_999_999)).toBe("1.00B")
+    expect(compactTokens(1_200_000_000)).toBe("1.20B")
   })
 })
 

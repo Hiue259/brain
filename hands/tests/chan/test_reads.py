@@ -113,6 +113,19 @@ class PlainTextTest(Scratch):
                          "version 1234.5678.9012 here")
         self.assertEqual(reads.plain("run aabb.ccdd.eeff.0011 here"),
                          "run aabb.ccdd.eeff.0011 here")
+        # The hex letter must sit in the address itself: a letter in the
+        # word after a dotted number does not make it one.
+        self.assertEqual(reads.plain("version 1234.5678.9012...again here"),
+                         "version 1234.5678.9012...again here")
+        self.assertEqual(reads.plain("version 1234.5678.9012...wow here"),
+                         "version 1234.5678.9012...wow here")
+        # A longer dotted run stays whole even when scrub takes its tail
+        # out first: the prefix is not an address on its own.
+        self.assertEqual(reads.plain("run aabb.ccdd.eeff.1.2.3.4 here"),
+                         "run aabb.ccdd.eeff.[host] here")
+        # An email whose local part is the dotted spelling goes whole.
+        self.assertEqual(reads.plain("mail aabb.ccdd.eeff@example.com here"),
+                         "mail [address] here")
 
     def test_licence_keys_are_taken_out_from_one_table(self):
         # I take a software licence key out whole from one table:

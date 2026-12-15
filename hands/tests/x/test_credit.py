@@ -149,6 +149,105 @@ class CreditTest(Scratch):
             self.read.status = 402
             self.refused()
 
+    def _events(self) -> list[dict]:
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute(credit.EVENTS_SCHEMA)
+            rows = conn.execute("SELECT at, kind, strikes, until FROM x_credit_events ORDER BY at").fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def test_a_402_records_an_entered_event(self):
+        self.refused()
+        evts = self._events()
+        self.assertEqual(len(evts), 1)
+        self.assertEqual(evts[0]["kind"], "entered")
+        self.assertEqual(evts[0]["strikes"], 1)
+        self.assertIsNotNone(evts[0]["until"])
+
+    def test_a_successful_probe_records_probe_ok(self):
+        self.refused()
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.call()
+        evts = self._events()
+        kinds = [e["kind"] for e in evts]
+        self.assertIn("entered", kinds)
+        self.assertIn("probe_ok", kinds)
+        ok = [e for e in evts if e["kind"] == "probe_ok"][0]
+        self.assertIsNone(ok["until"])
+
+    def test_a_402_probe_records_probe_402(self):
+        self.refused()
+        self.probe.status = 402
+        self.at(T0 + 15 * MINUTE)
+        self.refused()
+        evts = self._events()
+        kinds = [e["kind"] for e in evts]
+        self.assertIn("probe_402", kinds)
+        p402 = [e for e in evts if e["kind"] == "probe_402"][0]
+        self.assertEqual(p402["strikes"], 2)
+        self.assertIsNotNone(p402["until"])
+
+    def test_a_non_402_probe_records_probe_other(self):
+        self.refused()
+        self.probe.status = 503
+        self.at(T0 + 15 * MINUTE)
+        self.refused()
+        evts = self._events()
+        kinds = [e["kind"] for e in evts]
+        self.assertIn("probe_other", kinds)
+        po = [e for e in evts if e["kind"] == "probe_other"][0]
+        self.assertEqual(po["strikes"], 1)
+        self.assertIsNotNone(po["until"])
+
+    def test_history_returns_events_newest_first(self):
+        self.refused()
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.call()
+        evts = credit.history(days=7)
+        self.assertGreaterEqual(len(evts), 2)
+        # Newest first: probe_ok happened after entered.
+        kinds = [e["kind"] for e in evts]
+        self.assertIn("entered", kinds)
+        self.assertIn("probe_ok", kinds)
+        self.assertLess(kinds.index("probe_ok"), kinds.index("entered"))
+
+    def test_history_empty_when_no_events(self):
+        evts = credit.history(days=7)
+        self.assertEqual(evts, [])
+
+    def test_a_broken_event_write_does_not_change_pause_behaviour(self):
+        # _record_event catches _BROKEN internally: a broken connection
+        # must not propagate.
+        broken_conn = mock.MagicMock()
+        broken_conn.execute.side_effect = credit._BROKEN[0]("disk full")
+        # Must not raise.
+        credit._record_event(broken_conn, "entered", 1, 900.0)
+        # And the pause itself still works normally.
+        self.refused()
+        self.assertIsNotNone(row())
+
+    def test_old_events_are_pruned(self):
+        self.refused()
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute(credit.EVENTS_SCHEMA)
+            conn.execute("INSERT INTO x_credit_events (at, kind, strikes, until) VALUES (?, ?, ?, ?)",
+                         (T0 - 15 * 86400, "entered", 1, T0 - 15 * 86400 + 900))
+            conn.commit()
+        finally:
+            conn.close()
+        self.read.status = 402
+        self.at(T0 + 15 * MINUTE)
+        self.probe.status = 402
+        self.refused()
+        evts = self._events()
+        for e in evts:
+            self.assertGreater(e["at"], T0 - 14 * 86400)
+
 
 class WritesTest(Replying):
     def pause(self):

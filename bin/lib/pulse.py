@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from teeny_hands import hand  # noqa: E402
 from teeny_hands.stats import board  # noqa: E402
+from teeny_hands.x import credit as x_credit_mod  # noqa: E402
 
 import cron_store  # noqa: E402
 import evolve_evidence  # noqa: E402
@@ -291,6 +292,60 @@ def inbox_passes(since: float) -> Json | None:
     return {"wakes_given_the_block": given, "wakes_that_skipped_it": len(owed), "last_skipped": owed[-MAX_FAILURES:][::-1]}
 
 
+def _x_credit(days: int) -> Json:
+    """Read-only X credit-pause state and event history for pulse."""
+    try:
+        paused_at = x_credit_mod.paused()
+        events = x_credit_mod.history(days=7)
+        now = hand.now()
+        block: Json = {
+            "paused": paused_at is not None,
+            "since": None,
+            "until": x_credit_mod.iso(paused_at) if paused_at is not None else None,
+            "strikes": 0,
+            "events": events,
+        }
+        # Read the current pause row for since/strikes.
+        try:
+            conn = x_credit_mod.open_db(x_credit_mod.SCHEMA)
+            try:
+                row = conn.execute("SELECT since, strikes, until FROM x_credit_pause WHERE id = 1").fetchone()
+                if row is not None:
+                    block["since"] = x_credit_mod.iso(row["since"])
+                    block["strikes"] = row["strikes"]
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        # Dead lifts: a probe_ok with no landed X post in the 6h after it.
+        dead = 0
+        lifts = [e for e in events if e["kind"] == "probe_ok"]
+        if lifts:
+            try:
+                from teeny_hands.x import open_db as x_open_db
+                conn = x_open_db(x_credit_mod.SCHEMA)
+                try:
+                    for lift in lifts:
+                        lift_at = dt.datetime.fromisoformat(lift["at"].replace("Z", "+00:00")).timestamp()
+                        window_end = lift_at + 6 * 3600
+                        if window_end > now:
+                            window_end = now
+                        row = conn.execute(
+                            "SELECT COUNT(*) as c FROM x_posts WHERE created_at >= ? AND created_at <= ?",
+                            (lift_at, window_end),
+                        ).fetchone()
+                        if row is not None and row["c"] == 0:
+                            dead += 1
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+        block["dead_lifts_7d"] = dead
+        return block
+    except Exception as exc:
+        return {"error": type(exc).__name__}
+
+
 def pulse(days: int = DEFAULT_DAYS) -> Json:
     now = hand.now()
     since = now - days * 86400
@@ -316,6 +371,7 @@ def pulse(days: int = DEFAULT_DAYS) -> Json:
     else:
         out["jobs"] = listed
     out["audience"] = audience()
+    out["x_credit"] = _x_credit(days)
     if not out["audience"]:
         out["audience_unread"] = NO_AUDIENCE
     # A notes file the mind's own file_write destroyed (bin/lib/notes_keep.py):

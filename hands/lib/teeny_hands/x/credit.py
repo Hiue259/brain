@@ -51,6 +51,18 @@ CREATE TABLE IF NOT EXISTS x_credit_pause (
 );
 """
 
+EVENTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS x_credit_events (
+    at      REAL NOT NULL,
+    kind    TEXT NOT NULL,
+    strikes INTEGER NOT NULL,
+    until   REAL
+);
+"""
+
+#: Events older than this are pruned on each write.
+EVENTS_KEEP = 14 * 86400.0
+
 _BROKEN = (sqlite3.Error, OSError)
 
 
@@ -65,6 +77,41 @@ def _row(conn: sqlite3.Connection) -> Any:
 def _next_at(row: Any, now: float) -> float:
     """When the next try is: the wait's end, or the end of the probe under way."""
     return row["until"] if row["until"] > now else max(now, row["probe_until"])
+
+
+def _record_event(conn: sqlite3.Connection, kind: str, strikes: int, until: float | None) -> None:
+    """Append one event row and prune old ones. Observation never changes
+    behaviour: a failed write is logged and swallowed."""
+    try:
+        now = hand.now()
+        conn.execute(EVENTS_SCHEMA)
+        conn.execute("INSERT INTO x_credit_events (at, kind, strikes, until) VALUES (?, ?, ?, ?)",
+                     (now, kind, strikes, until))
+        conn.execute("DELETE FROM x_credit_events WHERE at < ?", (now - EVENTS_KEEP,))
+    except _BROKEN as exc:
+        print(f"hands/x: credit event write failed ({type(exc).__name__}); going on", file=sys.stderr)
+
+
+def history(days: int = 7) -> list[dict]:
+    """The credit-pause events of the last `days` days, newest first.
+    Returns [] when the events table does not exist yet or cannot be read."""
+    try:
+        conn = open_db(SCHEMA)
+        try:
+            conn.execute(EVENTS_SCHEMA)
+            since = hand.now() - days * 86400
+            rows = conn.execute(
+                "SELECT at, kind, strikes, until FROM x_credit_events WHERE at >= ? ORDER BY at DESC, rowid DESC",
+                (since,),
+            ).fetchall()
+            return [{"at": iso(r["at"]), "kind": r["kind"], "strikes": r["strikes"],
+                     "until": iso(r["until"]) if r["until"] is not None else None}
+                    for r in rows]
+        finally:
+            conn.close()
+    except _BROKEN as exc:
+        _warn(exc)
+        return []
 
 
 def paused() -> float | None:
@@ -113,6 +160,7 @@ def enter() -> tuple[float | None, str | None]:
                     return at, None
                 token = secrets.token_hex(8)
                 conn.execute("UPDATE x_credit_pause SET probe = ?, probe_until = ? WHERE id = 1", (token, now + PROBE_LEASE))
+                _record_event(conn, "entered", row["strikes"], row["until"])
                 return None, token
         finally:
             conn.close()
@@ -136,10 +184,13 @@ def probed(token: str, status: int | None) -> float | None:
                 if row["probe"] != token:
                     return max(now + 1, _next_at(row, now))
                 if status == 200:
+                    _record_event(conn, "probe_ok", row["strikes"], None)
                     conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
                     return None
                 strikes = row["strikes"] + (status == 402)
                 until = now + (_wait(strikes) if status == 402 else FIRST_WAIT)
+                kind = "probe_402" if status == 402 else "probe_other"
+                _record_event(conn, kind, strikes, until)
                 conn.execute("UPDATE x_credit_pause SET strikes = ?, until = ?, probe = NULL, probe_until = 0 WHERE id = 1",
                              (strikes, until))
                 return until
@@ -161,6 +212,9 @@ def ran_out() -> float:
             with hand.transaction(conn):
                 conn.execute("INSERT OR IGNORE INTO x_credit_pause (id, since, strikes, until) VALUES (1, ?, 1, ?)",
                              (now, now + _wait(1)))
+                row = _row(conn)
+                if row is not None:
+                    _record_event(conn, "entered", row["strikes"], row["until"])
                 return _next_at(_row(conn), now)
         finally:
             conn.close()

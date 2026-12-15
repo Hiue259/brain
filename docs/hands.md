@@ -140,6 +140,23 @@ X API ─► id recorded at once (a reply: x_replies), then the x_posts ledger r
          a record that fails is logged on stderr, never retried
 ```
 
+### The credit pause and its event log
+
+When X answers 402 (credits depleted), every X call is paused. The pause
+state lives in `x_credit_pause`; every transition is also recorded in the
+`x_credit_events` table (same database), with columns `at`, `kind`,
+`strikes`, `until`. The event kinds are:
+
+- `entered` — a 402 started or extended the pause.
+- `probe_ok` — the end-of-wait probe got a 2xx; the pause is over.
+- `probe_402` — the probe got another 402; the wait doubles.
+- `probe_other` — the probe got a non-402 error; the pause stands.
+
+`credit.history(days=7)` returns the events newest-first. `teeny pulse`
+exposes them as `x_credit.events`, along with `paused`, `since`, `until`,
+`strikes`, and `dead_lifts_7d` (the number of `probe_ok` events in the last
+7 days that were not followed by a landed X post within 6 hours).
+
 ### Saying what it is
 
 X asks an automated account to switch on the "Automated" label, to say in

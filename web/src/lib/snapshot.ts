@@ -114,8 +114,8 @@ function isStatEntry(value: unknown): boolean {
   * add up to the window's count, and a complete window covers the whole chain.
   * A live snapshot with no window must carry no tally or latest entries, unless head is 0. */
 function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
-    const latest = receipts.latest as Array<{ seq: number; kind: string }>
-    const latestX = receipts.latestX as Array<{ seq: number; kind: string }>
+    const latest = receipts.latest as Array<{ seq: number; kind: string; at: string; url?: string }>
+    const latestX = receipts.latestX as Array<{ seq: number; kind: string; at: string; url?: string }>
     const tally = receipts.tally as Array<{ kind: string; count: number }>
     // assemble reads one receipt per seq and tallies one row per kind, so a
     // repeated seq or kind is a snapshot it never produced: the page would
@@ -133,6 +133,34 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     if (new Set(latestX.map((entry) => entry.seq)).size !== latestX.length) return false
     if (latestX.some((entry, i) => i > 0 && entry.seq > latestX[i - 1].seq)) return false
     if (latestX.some((entry) => !entry.kind.startsWith('x.'))) return false
+    // assemble cuts both lists from the same receipts, so a seq the two
+    // lists share is the same receipt in both: a different kind, time or
+    // link for it is a snapshot assemble never produced, and the counter
+    // and the X section would print it as two different acts. And an X
+    // list that reaches down past an x receipt in the latest without
+    // listing it has skipped a newer act on X for an older one, so the
+    // X section would call the older one my latest on X.
+    const bySeq = new Map(latest.map((entry) => [entry.seq, entry]))
+    if (
+      latestX.some((entry) => {
+        const same = bySeq.get(entry.seq)
+        return same !== undefined && (same.kind !== entry.kind || same.at !== entry.at || same.url !== entry.url)
+      })
+    ) {
+      return false
+    }
+    const oldestX = latestX[latestX.length - 1]
+    if (
+      oldestX !== undefined &&
+      latest.some(
+        (entry) =>
+          entry.kind.startsWith('x.') &&
+          entry.seq > oldestX.seq &&
+          !latestX.some((x) => x.seq === entry.seq),
+      )
+    ) {
+      return false
+    }
     if (new Set(tally.map((row) => row.kind)).size !== tally.length) return false
     // An unavailable chain carries nothing: loadReceipts answers it with no
     // head, no latest and no tally, and the X section lists latest X acts

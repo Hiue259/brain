@@ -743,9 +743,12 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
         dropped.screened += 1
         return None
     replies = thread.get("replies")
-    out: Json = {"id": f"chan:{board}:{thread['no']}", "board": board, "no": thread["no"], "premise": text,
-                 "replies": replies if isinstance(replies, int) and not isinstance(replies, bool)
-                 and replies >= 0 else 0}
+    out: Json = {"id": f"chan:{board}:{thread['no']}", "board": board, "no": thread["no"], "premise": text}
+    # A reply count that cannot be read is unknown, not a measured zero:
+    # left out, the way an unread age is, so the liveliest ranking below
+    # never ties it with a thread measured at no replies.
+    if isinstance(replies, int) and not isinstance(replies, bool) and replies >= 0:
+        out["replies"] = replies
     age = _age_hours(thread.get("time"))
     if age is not None:
         out["age_hours"] = age
@@ -753,12 +756,18 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
     return out
 
 
+def _liveliest(shaped: Json) -> tuple[int, int]:
+    """Measured reply counts first, most first; a thread whose count could
+    not be read last, below a measured zero rather than tied with it."""
+    return (0, -shaped["replies"]) if "replies" in shaped else (1, 0)
+
+
 def catalog(board: Any, max_results: int, api: RestApi | None = None) -> Json:
     """A board's liveliest threads (most replies first), each as a premise."""
     name = client.board(board)
     dropped = Dropped()
     shaped = [s for s in (_shape(name, t, dropped) for t in raw_catalog(name, api)) if s]
-    shaped.sort(key=lambda s: -s["replies"])
+    shaped.sort(key=_liveliest)
     return {"board": name, "threads": shaped[:max_results], "dropped": dropped.json(), "untrusted": True}
 
 
@@ -841,7 +850,7 @@ def sparks(boards_value: str | None, max_results: int, seed: str | None = None, 
             unavailable.append(f"/{name}/: {str(exc)[:120]}")
             continue
         shaped = [s for s in (_shape(name, t, dropped) for t in threads) if s]
-        shaped.sort(key=lambda s: -s["replies"])
+        shaped.sort(key=_liveliest)
         pool.extend(shaped[:per_board])
     if not pool and unavailable:
         raise hand.HandError("no board could be read: " + "; ".join(unavailable))

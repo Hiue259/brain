@@ -222,8 +222,10 @@ _MAC = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[
 #: in the address itself (the lookahead reaches only its 14 characters),
 #: so a dotted number (1234.5678.9012, even before "...again") is never
 #: read as one, and a longer dotted run it sits inside is left whole.
+#: Only a dot joined to a hex digit counts as that run, so punctuation
+#: dots (an ellipsis straight before it) do not hide the address.
 _MAC_DOTTED = re.compile(
-    r"(?<![0-9A-Fa-f.])(?=[0-9A-Fa-f.]{0,13}[A-Fa-f])"
+    r"(?<![0-9A-Fa-f])(?<![0-9A-Fa-f]\.)(?=[0-9A-Fa-f.]{0,13}[A-Fa-f])"
     r"[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}(?![0-9A-Fa-f]|\.[0-9A-Fa-f])")
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the

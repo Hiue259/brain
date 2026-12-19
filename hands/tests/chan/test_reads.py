@@ -123,6 +123,13 @@ class PlainTextTest(Scratch):
         # out first: the prefix is not an address on its own.
         self.assertEqual(reads.plain("run aabb.ccdd.eeff.1.2.3.4 here"),
                          "run aabb.ccdd.eeff.[host] here")
+        # Punctuation dots are not a longer dotted run: an ellipsis
+        # straight before the address does not hide it, while a dotted
+        # run joined to it by a hex digit and a dot stays whole.
+        self.assertEqual(reads.plain("see...aabb.ccdd.eeff ok"),
+                         "see...[address] ok")
+        self.assertEqual(reads.plain("run 1.2.3.4.aabb.ccdd.eeff here"),
+                         "run [host].aabb.ccdd.eeff here")
         # An email whose local part is the dotted spelling goes whole.
         self.assertEqual(reads.plain("mail aabb.ccdd.eeff@example.com here"),
                          "mail [address] here")

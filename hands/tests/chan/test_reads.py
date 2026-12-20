@@ -359,7 +359,8 @@ class CatalogTest(Scratch):
     def test_a_bool_or_out_of_range_thread_number_is_not_a_thread(self):
         # JSON true is an int in Python, and a negative or oversize number
         # is no thread either: none of them may leave as an id or a link.
-        # A bool or negative reply count reads as no replies.
+        # A bool or negative reply count cannot be read: no count is
+        # reported, the way an unread age reports none.
         self.catalog("x",
                      op(True, com="the moon is a hard drive and it is almost full"),
                      op(0, com="the moon is a hard drive and it is almost full"),
@@ -369,7 +370,21 @@ class CatalogTest(Scratch):
                      op(3, com="the moon is a hard drive and it is almost full", replies=-5))
         got = reads.catalog("x", 10)
         self.assertEqual([t["no"] for t in got["threads"]], [2, 3])
-        self.assertEqual([t["replies"] for t in got["threads"]], [0, 0])
+        self.assertTrue(all("replies" not in t for t in got["threads"]))
+
+    def test_a_thread_whose_replies_could_not_be_read_ranks_below_a_measured_zero(self):
+        # An unread reply count used to read as 0, so it tied a thread
+        # measured at no replies and ranked ahead of it merely by arriving
+        # first, taking its place among the liveliest.
+        self.catalog("x",
+                     op(2, com="birds are drones that charge on power lines", replies=None),
+                     op(3, com="the moon is a hard drive and it is almost full", replies=0),
+                     op(4, com="the moon landing was staged in a television studio", replies=90))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [4, 3, 2])
+        self.assertEqual(got["threads"][1]["replies"], 0)
+        self.assertNotIn("replies", got["threads"][2])
+        self.assertEqual([t["no"] for t in reads.catalog("x", 2)["threads"]], [4, 3])
 
     def test_a_premise_carrying_a_slur_never_leaves_the_hand(self):
         self.catalog("x", op(1, com="the government is hiding a nazi moon base under the ice"),

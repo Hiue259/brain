@@ -217,6 +217,16 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
 _MAC = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])")
+#: The same address in the dotted spelling (aabb.ccdd.eeff, as Cisco gear
+#: prints it): three groups of four hex digits. A hex letter must appear
+#: in the address itself (the lookahead reaches only its 14 characters),
+#: so a dotted number (1234.5678.9012, even before "...again") is never
+#: read as one, and a longer dotted run it sits inside is left whole.
+#: Only a dot joined to a hex digit counts as that run, so punctuation
+#: dots (an ellipsis straight before it) do not hide the address.
+_MAC_DOTTED = re.compile(
+    r"(?<![0-9A-Fa-f])(?<![0-9A-Fa-f]\.)(?=[0-9A-Fa-f.]{0,13}[A-Fa-f])"
+    r"[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}(?![0-9A-Fa-f]|\.[0-9A-Fa-f])")
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
@@ -602,12 +612,20 @@ def _plain(value: Any, screening: bool = False) -> str:
             # placeholders can make, so nothing is clipped.
             line = _take_emails(_take_urls(line, screening=True))
             line = _take_emails(line, scrub_shape=True)
+            # The dotted MAC goes before scrub (after the
+            # emails, so one whose local part is that
+            # spelling still goes whole): scrub taking a
+            # trailing dotted quad out first would hide the
+            # longer dotted run the address-shaped prefix
+            # sits in (aabb.ccdd.eeff.1.2.3.4).
+            line = _MAC_DOTTED.sub("[address]", line)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),
                          3 * len(line) + 10)
         else:
             line = _take_emails(_take_urls(line))
             line = _take_licence_keys(line)
             line = _take_emails(line, scrub_shape=True)
+            line = _MAC_DOTTED.sub("[address]", line)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),
                          10_000)
         lines.append(_MAC.sub("[address]",

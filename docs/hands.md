@@ -1411,7 +1411,11 @@ term past a screening clip into the displayed text; a
 URL leaves whole as `[url]`, destination and all, even
 when an email-shaped span runs straight into its scheme
 or its scheme is a grouped key behind punctuation, and
-an ordinary email still leaves as `[address]`;
+an ordinary email still leaves as `[address]`; a hardware address
+leaves as `[address]` in its colon, hyphen and dotted
+(`aabb.ccdd.eeff`) spellings, even straight after an ellipsis,
+while a dotted number with no hex letter in it and a longer dotted
+run the dotted spelling sits inside stay whole;
 the same words with no key after them, a hyphenated phrase, a date
 and a part number are prose and stay. Every
 post is screened by the guard's lexicon at its strictest

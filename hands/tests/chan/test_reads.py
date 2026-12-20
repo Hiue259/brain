@@ -101,6 +101,38 @@ class PlainTextTest(Scratch):
                          "meet at 12:34:56 today")
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
+        # The dotted spelling (three groups of four hex digits, as Cisco
+        # gear prints it) is the same hardware address; it left whole.
+        self.assertEqual(reads.plain("mac aabb.ccdd.eeff here"),
+                         "mac [address] here")
+        self.assertEqual(reads.plain("mac is 0123.4567.89ab."),
+                         "mac is [address].")
+        # A dotted number with no hex letter in it is not read as one,
+        # and neither is a longer dotted run it sits inside.
+        self.assertEqual(reads.plain("version 1234.5678.9012 here"),
+                         "version 1234.5678.9012 here")
+        self.assertEqual(reads.plain("run aabb.ccdd.eeff.0011 here"),
+                         "run aabb.ccdd.eeff.0011 here")
+        # The hex letter must sit in the address itself: a letter in the
+        # word after a dotted number does not make it one.
+        self.assertEqual(reads.plain("version 1234.5678.9012...again here"),
+                         "version 1234.5678.9012...again here")
+        self.assertEqual(reads.plain("version 1234.5678.9012...wow here"),
+                         "version 1234.5678.9012...wow here")
+        # A longer dotted run stays whole even when scrub takes its tail
+        # out first: the prefix is not an address on its own.
+        self.assertEqual(reads.plain("run aabb.ccdd.eeff.1.2.3.4 here"),
+                         "run aabb.ccdd.eeff.[host] here")
+        # Punctuation dots are not a longer dotted run: an ellipsis
+        # straight before the address does not hide it, while a dotted
+        # run joined to it by a hex digit and a dot stays whole.
+        self.assertEqual(reads.plain("see...aabb.ccdd.eeff ok"),
+                         "see...[address] ok")
+        self.assertEqual(reads.plain("run 1.2.3.4.aabb.ccdd.eeff here"),
+                         "run [host].aabb.ccdd.eeff here")
+        # An email whose local part is the dotted spelling goes whole.
+        self.assertEqual(reads.plain("mail aabb.ccdd.eeff@example.com here"),
+                         "mail [address] here")
 
     def test_licence_keys_are_taken_out_from_one_table(self):
         # I take a software licence key out whole from one table:

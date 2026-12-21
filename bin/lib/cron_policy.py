@@ -101,6 +101,7 @@ BRAIN_SCRIPTS = {
     "bin/evolve": (("run", "--scheduled", "--detach"), ("credit",)),
     "bin/wants": (("run",),),
     "bin/tasks-desk": ((),),
+    "bin/guard-expire": (("--category", "links", "--direction", "outbound", "--older-than-days", "7"),),
 }
 #: Commands that speak on X however they are scheduled: never caught up.
 SPEAKING_COMMANDS = ("bin/studio",)
